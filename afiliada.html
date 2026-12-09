@@ -169,7 +169,7 @@
 
           <button
             id="primaryActionBtn"
-            onclick="connectPracaToMatriz()"
+            onclick="togglePracaConnection()"
             class="w-full py-3.5 rounded-xl font-extrabold text-xs tracking-wider uppercase transition flex items-center justify-center gap-2 bg-amber-500 text-slate-950 hover:bg-amber-400 shadow-lg shadow-amber-500/20"
           >
             <i class="fa-solid fa-play"></i>
@@ -288,7 +288,9 @@
       let peakR = 0;
       let isMuted = false;
 
-      // Configuração TURN dedicada Metered para atravessar 5G Vivo / CGNAT
+      let manualDisconnect = false;
+      let reconnectTimer = null;
+
       const iceServersConfig = {
         iceCandidatePoolSize: 10,
         iceServers: [
@@ -321,7 +323,7 @@
       window.addEventListener("DOMContentLoaded", () => {
         initClock();
         enumerateOutputs();
-        logConsole("MSQ CODEC Receptor Praça pronto (Servidor 5G Vivo ativo). Clique em Conectar.", "success");
+        logConsole("MSQ CODEC Receptor Praça pronto (Reconexão automática ativa). Clique em Conectar.", "success");
 
         if (navigator.mediaDevices) {
           navigator.mediaDevices.ondevicechange = enumerateOutputs;
@@ -474,19 +476,62 @@
         return dst.stream;
       }
 
-      function connectPracaToMatriz() {
+      function cleanupConnectionState() {
+        if (bufferMonitorInterval) {
+          clearInterval(bufferMonitorInterval);
+          bufferMonitorInterval = null;
+        }
+        if (activeCall) {
+          try { activeCall.close(); } catch (e) {}
+          activeCall = null;
+        }
         if (peer) {
-          if (bufferMonitorInterval) {
-            clearInterval(bufferMonitorInterval);
-            bufferMonitorInterval = null;
-          }
-          peer.destroy();
+          try { peer.destroy(); } catch (e) {}
           peer = null;
+        }
+      }
+
+      function scheduleReconnect(reason) {
+        if (manualDisconnect) return;
+
+        cleanupConnectionState();
+
+        if (reconnectTimer) return;
+
+        updateStatusUI("RECONECTANDO...", "red");
+        document.getElementById("peerBadge").innerText = "RECONEXÃO AUTO";
+        document.getElementById("primaryActionText").innerText = "DESCONECTAR";
+        logConsole(`${reason} Tentando reconectar em 3s...`, "warn");
+
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          if (!manualDisconnect) {
+            connectPracaToMatriz(true);
+          }
+        }, 3000);
+      }
+
+      function togglePracaConnection() {
+        if (peer || reconnectTimer) {
+          manualDisconnect = true;
+          if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+          }
+          cleanupConnectionState();
           updateStatusUI("DESCONECTADO", "red");
+          document.getElementById("peerBadge").innerText = "DESCONECTADO";
           document.getElementById("primaryActionText").innerText = "CONECTAR À MATRIZ";
-          logConsole("Conexão encerrada.");
+          logConsole("Conexão encerrada manualmente.");
           return;
         }
+
+        manualDisconnect = false;
+        connectPracaToMatriz(false);
+      }
+
+      function connectPracaToMatriz(isAutoRetry = false) {
+        if (manualDisconnect) return;
 
         const matrizStationId = document.getElementById("stationIdInput").value.trim().toUpperCase();
         if (!matrizStationId) {
@@ -494,7 +539,8 @@
           return;
         }
 
-        logConsole(`Conectando à Rádio Matriz [${matrizStationId}]...`);
+        cleanupConnectionState();
+        logConsole(isAutoRetry ? `Reconectando à Rádio Matriz [${matrizStationId}]...` : `Conectando à Rádio Matriz [${matrizStationId}]...`);
 
         peer = new Peer({
           debug: 1,
@@ -502,12 +548,18 @@
         });
 
         peer.on("open", () => {
+          if (manualDisconnect || !peer) return;
           logConsole("Cliente P2P iniciado. Chamando estúdio Matriz...");
           const dummyStream = createSilentStream();
           const call = peer.call(matrizStationId, dummyStream);
           activeCall = call;
 
           call.on("stream", (remoteStream) => {
+            if (reconnectTimer) {
+              clearTimeout(reconnectTimer);
+              reconnectTimer = null;
+            }
+
             const remoteAudio = document.getElementById("remoteAudioPlayer");
             remoteAudio.srcObject = remoteStream;
 
@@ -537,19 +589,21 @@
           });
 
           call.on("close", () => {
-            if (bufferMonitorInterval) {
-              clearInterval(bufferMonitorInterval);
-              bufferMonitorInterval = null;
-            }
-            updateStatusUI("SINAL PERDIDO", "red");
-            document.getElementById("primaryActionText").innerText = "CONECTAR À MATRIZ";
-            logConsole("A Matriz encerrou a transmissão.", "warn");
+            scheduleReconnect("Conexão com a Matriz encerrada ou interrompida.");
+          });
+
+          call.on("error", () => {
+            scheduleReconnect("Falha na chamada de áudio com a Matriz.");
           });
         });
 
+        peer.on("disconnected", () => {
+          scheduleReconnect("Conexão com o servidor de sinalização caiu.");
+        });
+
         peer.on("error", (err) => {
-          logConsole("Falha ao conectar: " + err.type + " (Verifique se a Matriz já está no ar com esse ID)", "error");
-          updateStatusUI("ERRO DE CONEXÃO", "red");
+          logConsole("Falha ao conectar: " + err.type, "error");
+          scheduleReconnect("Tentando restabelecer conexão...");
         });
       }
 
