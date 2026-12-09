@@ -177,7 +177,7 @@
                 MSQ CODEC
                 <span
                   class="text-amber-400 text-xs font-mono font-normal px-2 py-0.5 rounded bg-amber-400/10 border border-amber-400/20"
-                  >AUTO-P2P v3.0</span
+                  >AUTO-P2P v3.1</span
                 >
               </h1>
             </div>
@@ -607,14 +607,14 @@
       // MSQ CODEC - Broadcast Core Logic
       // =========================================================================
 
-      let currentRole = "MATRIZ"; // 'MATRIZ' or 'PRACA'
+      let currentRole = "MATRIZ";
       let peer = null;
-      let activeCalls = []; // Array de chamadas ativas na MATRIZ
-      let activeCall = null; // Referência da chamada ativa na PRAÇA
+      let activeCalls = [];
+      let activeCall = null;
       let localStream = null;
-      let bufferMonitorInterval = null; // Timer para monitorar o delay da praça
+      let bufferMonitorInterval = null;
+      let wakeLock = null;
 
-      // Audio Context & Meter Nodes
       let audioCtx = null;
       let sourceNode = null;
       let gainNode = null;
@@ -623,43 +623,57 @@
       let analyserR = null;
       let testToneOscillator = null;
 
-      // Peak Hold Variables
       let peakL = 0;
       let peakR = 0;
       let isMuted = false;
 
-      // Configuração robusta de ICE Servers para atravessar roteadores/4G
+      // Configuração TURN dedicada Metered para atravessar 5G Vivo / CGNAT
       const iceServersConfig = {
+        iceCandidatePoolSize: 10,
         iceServers: [
-          { urls: "stun:stun.l.google.com:19302" },
-          { urls: "stun:stun1.l.google.com:19302" },
-          { urls: "stun:stun2.l.google.com:19302" },
-          { urls: "stun:stun3.l.google.com:19302" },
-          { urls: "stun:stun4.l.google.com:19302" },
           {
-            urls: "turn:openrelay.metered.ca:80",
-            username: "openrelay",
-            credential: "openrelay",
+            urls: "stun:stun.relay.metered.ca:80",
           },
           {
-            urls: "turn:openrelay.metered.ca:443",
-            username: "openrelay",
-            credential: "openrelay",
+            urls: "turn:global.relay.metered.ca:80",
+            username: "a2b0b646d48c6d020b2250c7",
+            credential: "YjMWkqSLk6mRpZ6b",
           },
           {
-            urls: "turn:openrelay.metered.ca:443?transport=tcp",
-            username: "openrelay",
-            credential: "openrelay",
+            urls: "turn:global.relay.metered.ca:80?transport=tcp",
+            username: "a2b0b646d48c6d020b2250c7",
+            credential: "YjMWkqSLk6mRpZ6b",
+          },
+          {
+            urls: "turn:global.relay.metered.ca:443",
+            username: "a2b0b646d48c6d020b2250c7",
+            credential: "YjMWkqSLk6mRpZ6b",
+          },
+          {
+            urls: "turns:global.relay.metered.ca:443?transport=tcp",
+            username: "a2b0b646d48c6d020b2250c7",
+            credential: "YjMWkqSLk6mRpZ6b",
           },
         ],
       };
 
+      async function requestWakeLock() {
+        try {
+          if ("wakeLock" in navigator) {
+            wakeLock = await navigator.wakeLock.request("screen");
+            logConsole("Bloqueio de tela ativo (celular não apagará).", "info");
+          }
+        } catch (err) {
+          // Ignora silenciosamente se não suportado
+        }
+      }
+
       window.addEventListener("DOMContentLoaded", () => {
         initClock();
         switchRole("MATRIZ");
-document.getElementById("roleMatrizBtn").parentElement.style.display = "none";
+        document.getElementById("roleMatrizBtn").parentElement.style.display = "none";
         enumerateAudioDevices();
-        logConsole("Sistema MSQ CODEC pronto.");
+        logConsole("Sistema MSQ CODEC pronto (Servidor 5G Vivo configurado).");
 
         if (navigator.mediaDevices) {
           navigator.mediaDevices.ondevicechange = () => {
@@ -696,23 +710,6 @@ document.getElementById("roleMatrizBtn").parentElement.style.display = "none";
       function clearConsoleLog() {
         document.getElementById("consoleLog").innerHTML =
           '<div class="text-slate-500">[00:00:00] Log limpo.</div>';
-      }
-
-      function copyConsoleLog() {
-        const consoleEl = document.getElementById("consoleLog");
-        if (!consoleEl) return;
-        const text = consoleEl.innerText;
-        navigator.clipboard
-          .writeText(text)
-          .then(() => {
-            logConsole(
-              "Logs copiados para a área de transferência!",
-              "success",
-            );
-          })
-          .catch((err) => {
-            logConsole("Erro ao copiar logs: " + err.message, "error");
-          });
       }
 
       function switchRole(role) {
@@ -1114,6 +1111,8 @@ document.getElementById("roleMatrizBtn").parentElement.style.display = "none";
           audioCtx.resume();
         }
 
+        requestWakeLock();
+
         const stationId = document
           .getElementById("stationIdInput")
           .value.trim()
@@ -1192,7 +1191,7 @@ document.getElementById("roleMatrizBtn").parentElement.style.display = "none";
         const callToDisconnect = activeCalls.find((c) => c.peer === peerId);
         if (callToDisconnect) {
           callToDisconnect.close();
-          activeCalls = activeCalls.filter((c) => c.peer !== peerId);
+          activeCalls = activeCalls.filter((c) => c !== peerId);
           updateConnectedPracasUI();
           logConsole(`Praça ${peerId} foi removida da transmissão.`, "warn");
         }
