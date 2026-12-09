@@ -288,25 +288,32 @@
       let peakR = 0;
       let isMuted = false;
 
+      // Configuração TURN dedicada Metered para atravessar 5G Vivo / CGNAT
       const iceServersConfig = {
+        iceCandidatePoolSize: 10,
         iceServers: [
-          { urls: "stun:stun.l.google.com:19302" },
-          { urls: "stun:stun1.l.google.com:19302" },
-          { urls: "stun:stun2.l.google.com:19302" },
           {
-            urls: "turn:openrelay.metered.ca:80",
-            username: "openrelay",
-            credential: "openrelay",
+            urls: "stun:stun.relay.metered.ca:80",
           },
           {
-            urls: "turn:openrelay.metered.ca:443",
-            username: "openrelay",
-            credential: "openrelay",
+            urls: "turn:global.relay.metered.ca:80",
+            username: "a2b0b646d48c6d020b2250c7",
+            credential: "YjMWkqSLk6mRpZ6b",
           },
           {
-            urls: "turn:openrelay.metered.ca:443?transport=tcp",
-            username: "openrelay",
-            credential: "openrelay",
+            urls: "turn:global.relay.metered.ca:80?transport=tcp",
+            username: "a2b0b646d48c6d020b2250c7",
+            credential: "YjMWkqSLk6mRpZ6b",
+          },
+          {
+            urls: "turn:global.relay.metered.ca:443",
+            username: "a2b0b646d48c6d020b2250c7",
+            credential: "YjMWkqSLk6mRpZ6b",
+          },
+          {
+            urls: "turns:global.relay.metered.ca:443?transport=tcp",
+            username: "a2b0b646d48c6d020b2250c7",
+            credential: "YjMWkqSLk6mRpZ6b",
           },
         ],
       };
@@ -314,7 +321,7 @@
       window.addEventListener("DOMContentLoaded", () => {
         initClock();
         enumerateOutputs();
-        logConsole("MSQ CODEC Receptor Praça pronto. Digite o ID da Matriz e clique em Conectar.", "success");
+        logConsole("MSQ CODEC Receptor Praça pronto (Servidor 5G Vivo ativo). Clique em Conectar.", "success");
 
         if (navigator.mediaDevices) {
           navigator.mediaDevices.ondevicechange = enumerateOutputs;
