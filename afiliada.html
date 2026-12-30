@@ -71,6 +71,12 @@
         box-shadow: 0 0 20px rgba(34, 197, 94, 0.6) !important;
         color: #ffffff !important;
       }
+      .btn-talk-on {
+        background: linear-gradient(180deg, #ef4444 0%, #b91c1c 100%) !important;
+        border-color: #f87171 !important;
+        box-shadow: 0 0 20px rgba(239, 68, 68, 0.6) !important;
+        color: #ffffff !important;
+      }
       .led-indicator {
         width: 10px;
         height: 10px;
@@ -121,10 +127,10 @@
             <div class="flex items-center gap-2">
               <h1 class="font-extrabold text-lg tracking-wider text-white">
                 MSQ CODEC
-                <span class="text-blue-400 text-xs font-mono font-normal px-2 py-0.5 rounded bg-blue-400/10 border border-blue-400/20">RECEPTOR PRAÇA</span>
+                <span class="text-blue-400 text-xs font-mono font-normal px-2 py-0.5 rounded bg-blue-400/10 border border-blue-400/20">RECEPTOR + INTERCOM</span>
               </h1>
             </div>
-            <p class="text-xs text-slate-400 font-mono">RECEPÇÃO AUTOMÁTICA MATRIZ ➔ AFILIADA</p>
+            <p class="text-xs text-slate-400 font-mono">MATRIZ ⇄ AFILIADA (ÁUDIO BIDIRECIONAL)</p>
           </div>
         </div>
 
@@ -174,6 +180,27 @@
           >
             <i class="fa-solid fa-play"></i>
             <span id="primaryActionText">CONECTAR À MATRIZ</span>
+          </button>
+        </div>
+
+        <!-- Intercom / Talkback Panel -->
+        <div class="radio-panel rounded-2xl p-5 flex flex-col gap-3">
+          <div class="flex items-center justify-between border-b border-slate-700/60 pb-3">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-200 flex items-center gap-2">
+              <i class="fa-solid fa-microphone text-red-400"></i> Falar com a Matriz
+            </h2>
+            <span id="micStatusBadge" class="text-[10px] font-mono text-slate-400 bg-slate-950 border border-slate-700 px-2 py-0.5 rounded">MIC FECHADO</span>
+          </div>
+          <p class="text-[11px] text-slate-400 leading-relaxed">
+            Use fone de ouvido para evitar eco. O microfone começa fechado por segurança.
+          </p>
+          <button
+            id="talkbackBtn"
+            onclick="toggleTalkback()"
+            class="w-full py-3 rounded-xl font-extrabold text-xs tracking-wider uppercase transition flex items-center justify-center gap-2 radio-button text-slate-200"
+          >
+            <i id="talkbackIcon" class="fa-solid fa-microphone-slash"></i>
+            <span id="talkbackText">LIGAR MICROFONE</span>
           </button>
         </div>
 
@@ -277,6 +304,8 @@
       let peer = null;
       let activeCall = null;
       let bufferMonitorInterval = null;
+      let localMicStream = null;
+      let isTalking = false;
 
       let audioCtx = null;
       let splitterNode = null;
@@ -294,9 +323,7 @@
       const iceServersConfig = {
         iceCandidatePoolSize: 10,
         iceServers: [
-          {
-            urls: "stun:stun.relay.metered.ca:80",
-          },
+          { urls: "stun:stun.relay.metered.ca:80" },
           {
             urls: "turn:global.relay.metered.ca:80",
             username: "a2b0b646d48c6d020b2250c7",
@@ -323,7 +350,7 @@
       window.addEventListener("DOMContentLoaded", () => {
         initClock();
         enumerateOutputs();
-        logConsole("MSQ CODEC Receptor Praça pronto (Reconexão automática ativa). Clique em Conectar.", "success");
+        logConsole("MSQ CODEC Afiliada pronto (Reconexão + Intercom ativos). Clique em Conectar.", "success");
 
         if (navigator.mediaDevices) {
           navigator.mediaDevices.ondevicechange = enumerateOutputs;
@@ -401,6 +428,61 @@
           ? "w-full py-2 radio-button rounded-xl text-xs font-bold text-red-400 border-red-500/50 flex items-center justify-center gap-1.5"
           : "w-full py-2 radio-button rounded-xl text-xs font-bold text-slate-300 flex items-center justify-center gap-1.5 hover:text-white";
         logConsole(isMuted ? "Áudio da praça mutado." : "Áudio da praça liberado.");
+      }
+
+      async function ensureLocalMic() {
+        if (localMicStream) return localMicStream;
+        try {
+          localMicStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: false,
+            },
+          });
+          localMicStream.getAudioTracks().forEach((t) => (t.enabled = isTalking));
+          logConsole("Microfone da afiliada pronto para intercom.", "success");
+          return localMicStream;
+        } catch (err) {
+          logConsole("Microfone bloqueado ou indisponível: " + err.message, "warn");
+          return createSilentStream();
+        }
+      }
+
+      async function toggleTalkback() {
+        isTalking = !isTalking;
+        const btn = document.getElementById("talkbackBtn");
+        const icon = document.getElementById("talkbackIcon");
+        const text = document.getElementById("talkbackText");
+        const badge = document.getElementById("micStatusBadge");
+
+        if (isTalking) {
+          const stream = await ensureLocalMic();
+          stream.getAudioTracks().forEach((t) => (t.enabled = true));
+          if (activeCall && activeCall.peerConnection) {
+            const sender = activeCall.peerConnection
+              .getSenders()
+              .find((s) => s.track && s.track.kind === "audio");
+            const micTrack = stream.getAudioTracks()[0];
+            if (sender && micTrack) sender.replaceTrack(micTrack);
+          }
+          btn.className = "w-full py-3 rounded-xl font-extrabold text-xs tracking-wider uppercase transition flex items-center justify-center gap-2 btn-talk-on";
+          icon.className = "fa-solid fa-microphone";
+          text.innerText = "MICROFONE ABERTO (DESLIGAR)";
+          badge.innerText = "NO AR (INTERCOM)";
+          badge.className = "text-[10px] font-mono text-red-400 bg-red-950/60 border border-red-800 px-2 py-0.5 rounded";
+          logConsole("Microfone da afiliada ABERTO para a Matriz.", "warn");
+        } else {
+          if (localMicStream) {
+            localMicStream.getAudioTracks().forEach((t) => (t.enabled = false));
+          }
+          btn.className = "w-full py-3 rounded-xl font-extrabold text-xs tracking-wider uppercase transition flex items-center justify-center gap-2 radio-button text-slate-200";
+          icon.className = "fa-solid fa-microphone-slash";
+          text.innerText = "LIGAR MICROFONE";
+          badge.innerText = "MIC FECHADO";
+          badge.className = "text-[10px] font-mono text-slate-400 bg-slate-950 border border-slate-700 px-2 py-0.5 rounded";
+          logConsole("Microfone da afiliada fechado.", "info");
+        }
       }
 
       function setupWebAudioMeter(remoteStream) {
@@ -493,9 +575,7 @@
 
       function scheduleReconnect(reason) {
         if (manualDisconnect) return;
-
         cleanupConnectionState();
-
         if (reconnectTimer) return;
 
         updateStatusUI("RECONECTANDO...", "red");
@@ -505,9 +585,7 @@
 
         reconnectTimer = setTimeout(() => {
           reconnectTimer = null;
-          if (!manualDisconnect) {
-            connectPracaToMatriz(true);
-          }
+          if (!manualDisconnect) connectPracaToMatriz(true);
         }, 3000);
       }
 
@@ -530,7 +608,7 @@
         connectPracaToMatriz(false);
       }
 
-      function connectPracaToMatriz(isAutoRetry = false) {
+      async function connectPracaToMatriz(isAutoRetry = false) {
         if (manualDisconnect) return;
 
         const matrizStationId = document.getElementById("stationIdInput").value.trim().toUpperCase();
@@ -540,6 +618,7 @@
         }
 
         cleanupConnectionState();
+        const outgoingMic = await ensureLocalMic();
         logConsole(isAutoRetry ? `Reconectando à Rádio Matriz [${matrizStationId}]...` : `Conectando à Rádio Matriz [${matrizStationId}]...`);
 
         peer = new Peer({
@@ -550,8 +629,7 @@
         peer.on("open", () => {
           if (manualDisconnect || !peer) return;
           logConsole("Cliente P2P iniciado. Chamando estúdio Matriz...");
-          const dummyStream = createSilentStream();
-          const call = peer.call(matrizStationId, dummyStream);
+          const call = peer.call(matrizStationId, outgoingMic);
           activeCall = call;
 
           call.on("stream", (remoteStream) => {
